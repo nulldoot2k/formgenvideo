@@ -1,0 +1,481 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<title>Video Generator</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+
+<style>
+    * { box-sizing: border-box; margin:0; padding:0; }
+    body {
+        font-family: 'Inter', sans-serif;
+        background: linear-gradient(135deg, #725bff, #402ce7);
+        padding: 20px;
+        display: flex;
+        justify-content: center;
+    }
+
+    .container {
+        width: 100%;
+        max-width: 1800px;
+        background:#fff;
+        border-radius:18px;
+        padding:20px 24px;
+        box-shadow: 0 12px 45px rgba(0,0,0,0.18);
+    }
+
+    .header {
+        margin-bottom: 14px;
+    }
+    .header h1 {
+        font-size: 22px;
+        font-weight:700;
+        margin-bottom:4px;
+    }
+    .sub { color:#666; font-size:13px; }
+
+    /* 3-column layout */
+    .layout {
+        display:grid;
+        grid-template-columns: 3fr 3.5fr 3.5fr; /* ~ 30% | 35% | 35% */
+        gap:18px;
+        margin-top:12px;
+    }
+
+    @media(max-width:1200px){
+        .layout {
+            grid-template-columns: 1fr;
+        }
+    }
+
+    .card, .section {
+        background:#fafbff;
+        border-radius:14px;
+        padding:14px 16px;
+        border:1px solid #eee;
+    }
+
+    .card h3 {
+        font-size:15px;
+        font-weight:600;
+        margin-bottom:8px;
+    }
+
+    video {
+        width:100%;
+        border-radius:10px;
+        background:#000;
+        display:none;
+    }
+
+    .section-title {
+        font-size:14px;
+        font-weight:600;
+        margin-bottom:10px;
+        color:#333;
+    }
+
+    label {
+        font-size:13px;
+        font-weight:500;
+        color:#333;
+    }
+
+    input[type="text"], textarea, select {
+        width:100%;
+        padding:9px 11px;
+        border-radius:8px;
+        border:1px solid #ddd;
+        margin-top:5px;
+        margin-bottom:9px;
+        background:#fafafa;
+        font-size:13px;
+        transition:.15s;
+    }
+    input:focus, textarea:focus, select:focus {
+        border-color:#6b5cff; background:#fff;
+        box-shadow:0 0 0 3px rgba(107,92,255,0.2);
+        outline:none;
+    }
+
+    textarea { resize:vertical; min-height:100px; }
+
+    .chips { display:flex; gap:8px; margin-top:5px; margin-bottom:6px; flex-wrap:wrap;}
+    .chip {
+        display:flex; align-items:center; gap:6px;
+        padding:6px 11px;
+        border-radius:999px;
+        border:1px solid #ddd;
+        cursor:pointer;
+        background:#fff;
+        font-size:12px;
+        transition:.15s;
+    }
+    .chip-active {
+        border-color:#6b5cff;
+        background:#f2efff;
+        color:#4338ca;
+        font-weight:600;
+    }
+    .chip input { display:none; }
+
+    .file-upload {
+        display:block;
+        margin-top:6px;
+        border:2px dashed #d4d2ff;
+        padding:14px;
+        border-radius:12px;
+        text-align:center;
+        color:#555;
+        cursor:pointer;
+        font-size:13px;
+        transition:.2s;
+        background:#fff;
+    }
+    .file-upload:hover {
+        background:#f3f1ff;
+        border-color:#9d92ff;
+    }
+
+    #fileList {
+        margin-top:8px;
+        line-height:1.5;
+        font-size:12px;
+        color:#444;
+    }
+
+    .btn-main {
+        width:100%;
+        padding:11px 0;
+        border:none;
+        border-radius:999px;
+        background:#6b5cff;
+        color:white;
+        font-size:14px;
+        font-weight:600;
+        cursor:pointer;
+        margin-top:6px;
+        transition:.2s;
+    }
+    .btn-main:hover { background:#5848ff; }
+
+    .btn-cancel {
+        width:100%;
+        padding:10px 0;
+        border:1px solid #ff5e73;
+        border-radius:999px;
+        background:#ffe6ea;
+        color:#b80021;
+        font-weight:600;
+        cursor:not-allowed;
+        margin-top:6px;
+        transition:.2s;
+        opacity:0.6;
+        font-size:13px;
+    }
+    .btn-cancel.enabled {
+        cursor:pointer;
+        opacity:1;
+    }
+    .btn-cancel.enabled:hover {
+        background:#ffd4dd;
+    }
+
+    #progressBox {
+        margin-top:10px;
+        background:#f3f3ff;
+        border:1px solid #dedcff;
+        padding:9px 10px;
+        border-radius:10px;
+        display:none;
+    }
+    .progress-bar-bg {
+        width:100%; height:6px;
+        background:#ddd;
+        border-radius:999px;
+        overflow:hidden;
+        margin-top:4px;
+    }
+    .progress-bar-fill {
+        width:0; height:6px;
+        background:#6b5cff;
+        border-radius:999px;
+        transition:.25s;
+    }
+
+    #consoleBox {
+        background:#fafafa;
+        border:1px solid #ddd;
+        padding:9px 10px;
+        border-radius:10px;
+        height:150px;
+        overflow-y:auto;
+        font-size:12px;
+        display:none;
+        margin-top:8px;
+        white-space: pre-line;
+    }
+</style>
+</head>
+
+<body>
+<div class="container">
+    <div class="header">
+        <h1>🎬 Video Generator</h1>
+        <div class="sub">Nhập nội dung → hệ thống sẽ tạo giọng đọc, phụ đề và video tự động.</div>
+    </div>
+
+    <div class="layout">
+        <!-- COLUMN 1: PREVIEW -->
+        <div class="card">
+            <h3>Preview</h3>
+            <video id="previewVideo" controls>
+                <source id="previewSource" src="" type="video/mp4">
+            </video>
+            <div id="previewInfo" style="font-size:12px; color:#777;">
+                Video sẽ hiển thị tại đây sau khi render.
+            </div>
+        </div>
+
+        <!-- COLUMN 2: BASIC -->
+        <div>
+            <div class="section">
+                <div class="section-title">Cài đặt cơ bản</div>
+
+                <label>Hướng video</label>
+                <div class="chips">
+                    <label class="chip chip-active">
+                        <input type="radio" name="orientation" value="horizontal" checked>
+                        📺 Ngang 16:9
+                    </label>
+                    <label class="chip">
+                        <input type="radio" name="orientation" value="vertical">
+                        📱 Dọc 9:16
+                    </label>
+                </div>
+
+                <label>Tiêu đề</label>
+                <input type="text" name="title" placeholder="Ví dụ: Vì sao hệ thống sập khi mở bán vé?">
+
+                <label>Nội dung</label>
+                <textarea name="content" placeholder="Nhập nội dung để chuyển thành giọng đọc & phụ đề..."></textarea>
+            </div>
+        </div>
+
+        <!-- COLUMN 3: MEDIA + VOICE + ACTION -->
+        <div>
+            <form id="videoForm">
+                <div class="section">
+                    <div class="section-title">Media &amp; Style</div>
+
+                    <label for="media">Media (tùy chọn)</label>
+                    <div class="file-upload" id="uploadBox">
+                        📁 Nhấn để chọn file<br>
+                        <small>Hỗ trợ: JPG, PNG, MP4, AVI, MOV</small>
+                    </div>
+                    <input type="file" id="media" name="media" hidden multiple>
+                    <div id="fileList"></div>
+
+                    <label>Font chữ tiêu đề</label>
+                    <select name="font_style">
+                        <option value="arial">Arial</option>
+                        <option value="impact">Impact</option>
+                        <option value="times">Times</option>
+                        <option value="courier">Courier</option>
+                    </select>
+
+                    <label>Hiệu ứng chuyển cảnh</label>
+                    <select name="transition_effect">
+                        <option value="fade">Fade</option>
+                        <option value="crossfade">Crossfade</option>
+                        <option value="zoom">Zoom</option>
+                        <option value="none">Không hiệu ứng</option>
+                    </select>
+
+                    <label style="display:flex; align-items:center; gap:6px; margin-top:6px;">
+                        <input type="checkbox" name="enable_subtitle" checked>
+                        Bật phụ đề tự động
+                    </label>
+                </div>
+
+                <div class="section" style="margin-top:8px;">
+                    <div class="section-title">Giọng đọc</div>
+
+                    <label>Chọn giọng</label>
+                    <div class="chips">
+                        <label class="chip chip-active">
+                            <input type="radio" name="voice_gender" value="male" checked>
+                            👨 Nam
+                        </label>
+                        <label class="chip">
+                            <input type="radio" name="voice_gender" value="female">
+                            👩 Nữ
+                        </label>
+                    </div>
+
+                    <label>Tốc độ đọc</label>
+                    <select name="voice_speed">
+                        <option value="0.9">Chậm (0.9x)</option>
+                        <option value="1.0" selected>Chuẩn (1.0x)</option>
+                        <option value="1.2">Nhanh (1.2x)</option>
+                    </select>
+                </div>
+
+                <button class="btn-main" id="submitBtn" type="submit">🚀 Tạo video</button>
+                <button type="button" class="btn-cancel" id="cancelBtn">❌ Hủy xử lý</button>
+
+                <div id="progressBox">
+                    <div id="progressText" style="font-size:12px; font-weight:500; color:#555;">
+                        Đang chuẩn bị...
+                    </div>
+                    <div class="progress-bar-bg">
+                        <div class="progress-bar-fill" id="progressFill"></div>
+                    </div>
+                </div>
+
+                <div id="consoleBox"></div>
+
+            </form>
+        </div>
+    </div>
+</div>
+
+<script>
+const uploadBox = document.getElementById("uploadBox");
+const mediaInput = document.getElementById("media");
+const fileList = document.getElementById("fileList");
+const consoleBox = document.getElementById("consoleBox");
+const progressBox = document.getElementById("progressBox");
+const progressFill = document.getElementById("progressFill");
+const progressText = document.getElementById("progressText");
+const cancelBtn = document.getElementById("cancelBtn");
+const submitBtn = document.getElementById("submitBtn");
+const previewVideo = document.getElementById("previewVideo");
+const previewSource = document.getElementById("previewSource");
+const previewInfo = document.getElementById("previewInfo");
+
+let currentJob = null;
+
+uploadBox.onclick = () => mediaInput.click();
+
+mediaInput.addEventListener("change", () => {
+    fileList.innerHTML = "";
+    [...mediaInput.files].forEach(f => {
+        fileList.innerHTML += "• " + f.name + "<br>";
+    });
+});
+
+document.querySelectorAll(".chip input").forEach(r=>{
+    r.addEventListener("change", ()=>{
+        let name = r.name;
+        document.querySelectorAll(`.chip input[name="${name}"]`).forEach(x=>{
+            x.parentElement.classList.toggle("chip-active", x.checked);
+        });
+    });
+});
+
+function addLog(text){
+    consoleBox.style.display = "block";
+    consoleBox.innerHTML += "• " + text + "\n";
+    consoleBox.scrollTop = consoleBox.scrollHeight;
+}
+
+document.getElementById("videoForm").addEventListener("submit", async (e)=>{
+    e.preventDefault();
+
+    const title = document.querySelector("input[name='title']").value.trim();
+    const content = document.querySelector("textarea[name='content']").value.trim();
+
+    if (!title){
+        alert("Vui lòng nhập Tiêu đề!");
+        return;
+    }
+    if (!content || content.length < 10){
+        alert("Nội dung phải dài hơn 10 ký tự!");
+        return;
+    }
+
+    progressBox.style.display = "block";
+    progressFill.style.width = "5%";
+    progressText.innerHTML = "Đang gửi job...";
+    addLog("Gửi yêu cầu tạo video...");
+
+    const fd = new FormData(e.target);
+
+    const res = await fetch("/create-video", {method:"POST", body:fd});
+    const data = await res.json();
+
+    if (!data.success){
+        addLog("❌ Không tạo được job.");
+        alert("Lỗi khi tạo job!");
+        return;
+    }
+
+    currentJob = data.job_id;
+    cancelBtn.disabled = false;
+    cancelBtn.classList.add("enabled");
+    submitBtn.disabled = true;
+
+    poll(currentJob);
+});
+
+cancelBtn.onclick = async () => {
+    if (!currentJob) return;
+    await fetch(`/cancel-job/${currentJob}`, {method:"POST"});
+    addLog("❌ Đã gửi yêu cầu huỷ.");
+    progressText.innerHTML = "Đã huỷ";
+    cancelBtn.disabled = true;
+    cancelBtn.classList.remove("enabled");
+};
+
+async function poll(job){
+    const timer = setInterval(async ()=>{
+        const res = await fetch(`/job-status/${job}`);
+        const data = await res.json();
+
+        if (!data.success){
+            addLog("❌ Lỗi lấy trạng thái job.");
+            clearInterval(timer);
+            submitBtn.disabled = false;
+            return;
+        }
+
+        const p = data.progress.percent || 0;
+        const msg = data.progress.msg || "Đang xử lý...";
+
+        progressText.innerHTML = `${msg} (${p.toFixed(1)}%)`;
+        progressFill.style.width = `${p}%`;
+        addLog(msg);
+
+        if (data.status === "finished"){
+            clearInterval(timer);
+            cancelBtn.disabled = true;
+            cancelBtn.classList.remove("enabled");
+            submitBtn.disabled = false;
+
+            const relPath = data.result.split("data/jobs/").pop(); // lấy path tương đối
+            previewVideo.style.display = "block";
+            previewSource.src = "/video/" + relPath;
+            previewVideo.load();
+            previewInfo.innerHTML = relPath;
+
+            addLog("🎉 Hoàn tất render video!");
+        }
+
+        if (data.status === "failed"){
+            clearInterval(timer);
+            cancelBtn.disabled = true;
+            cancelBtn.classList.remove("enabled");
+            submitBtn.disabled = false;
+            addLog("❌ Lỗi xử lý video. (đã thử retry)");
+        }
+    }, 1500);
+}
+</script>
+
+</body>
+</html>
