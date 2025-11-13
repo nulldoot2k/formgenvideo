@@ -1,7 +1,6 @@
 import os
 import uuid
 import shutil
-
 from flask import Flask, render_template, request, jsonify, send_file
 from werkzeug.utils import secure_filename
 
@@ -35,20 +34,16 @@ def allowed_file(filename: str) -> bool:
 
 def run_job(params: dict) -> str:
     """
-    Hàm thực thi trong worker RQ.
+    Hàm chạy trong Worker RQ.
     Tạo video + cập nhật progress.
     """
     from rq import get_current_job
-
     job = get_current_job()
 
     def progress(step: int, percent: float, msg: str):
-        # Nếu user đã bấm cancel
+        # Nếu user đã cancel
         if job.meta.get("cancel", False):
-            job.meta["progress"] = {
-                "percent": percent,
-                "msg": "Đã huỷ theo yêu cầu người dùng",
-            }
+            job.meta["progress"] = {"percent": percent, "msg": "Đã huỷ bởi người dùng"}
             job.save_meta()
             raise Exception("Job cancelled by user")
 
@@ -60,6 +55,7 @@ def run_job(params: dict) -> str:
 
     job.meta["result"] = output_path
     job.save_meta()
+
     return output_path
 
 
@@ -71,15 +67,12 @@ def index():
 @app.route("/create-video", methods=["POST"])
 def create_video():
     """
-    Nhận form, lưu file vào thư mục job riêng,
-    enqueue job với timeout & retry.
+    Tạo job và tạo thư mục riêng theo job ID
     """
-    # Thư mục riêng cho từng job (để dễ cleanup khi cancel)
     work_id = str(uuid.uuid4())
     work_dir = os.path.join(JOBS_DIR, work_id)
-    os.makedirs(work_dir, exist_ok=True)
-
     media_dir = os.path.join(work_dir, "media")
+
     os.makedirs(media_dir, exist_ok=True)
 
     media_files = []
@@ -87,49 +80,35 @@ def create_video():
         for f in request.files.getlist("media"):
             if f and allowed_file(f.filename):
                 fname = secure_filename(f.filename)
-                path = os.path.join(media_dir, fname)
-                f.save(path)
-                media_files.append(path)
+                fpath = os.path.join(media_dir, fname)
+                f.save(fpath)
+                media_files.append(fpath)
 
-    title = (request.form.get("title") or "").strip()
-    content = (request.form.get("content") or "").strip()
-    orientation = request.form.get("orientation", "horizontal")
-    voice_gender = request.form.get("voice_gender", "male")
-    font_style = request.form.get("font_style", "arial")
-    transition_effect = request.form.get("transition_effect", "fade")
-    enable_subtitle = request.form.get("enable_subtitle") == "on"
-
-    try:
-        voice_speed = float(request.form.get("voice_speed", 1.0))
-        if voice_speed <= 0:
-            voice_speed = 1.0
-    except ValueError:
-        voice_speed = 1.0
 
     params = dict(
-        orientation=orientation,
-        title=title,
-        content=content,
+        orientation=request.form.get("orientation", "horizontal"),
+        title=request.form.get("title"),
+        content=request.form.get("content"),
         media_files=media_files,
-        voice_gender=voice_gender,
-        font_style=font_style,
-        transition_effect=transition_effect,
-        enable_subtitle=enable_subtitle,
+        voice_gender=request.form.get("voice_gender", "male"),
+        font_style=request.form.get("font_style", "arial"),
+        transition_effect=request.form.get("transition_effect", "fade"),
+        enable_subtitle=(request.form.get("enable_subtitle") == "on"),
+        voice_speed=float(request.form.get("voice_speed", 1.0)),
         output_folder=work_dir,
-        voice_speed=voice_speed,
     )
 
-    # Enqueue job với timeout & retry
+    if not params["content"] or params["content"].strip() == "":
+        return jsonify({"success": False, "message": "Nội dung không được để trống!"}), 400
     job = q.enqueue(
         "app.run_job",
         params,
-        job_timeout=1800,  # 30 phút, tuỳ bạn chỉnh
-        retry=Retry(max=3, interval=[5, 15, 30]),
+        job_timeout=1800,
+        retry=Retry(max=3, interval=[5, 10, 20]),
     )
 
-    # Lưu work_dir vào meta để cancel/cleanup
     job.meta["work_dir"] = work_dir
-    job.meta["progress"] = {"percent": 0, "msg": "Đang xếp hàng chờ xử lý..."}
+    job.meta["progress"] = {"percent": 0, "msg": "Đang chờ xử lý..."}
     job.save_meta()
 
     return jsonify({"success": True, "job_id": job.id})
@@ -137,35 +116,24 @@ def create_video():
 
 @app.route("/job-status/<job_id>")
 def job_status(job_id):
-    """Cho frontend poll tình trạng job."""
     try:
         job = Job.fetch(job_id, connection=redis_conn)
-    except Exception:
+    except:
         return jsonify({"success": False, "message": "Job không tồn tại"}), 404
 
     data = {
         "success": True,
         "status": job.get_status(),
-        "progress": job.meta.get(
-            "progress", {"percent": 0, "msg": "Đang chuẩn bị xử lý..."}
-        ),
+        "progress": job.meta.get("progress", {"percent": 0, "msg": "Đang xử lý..."}),
     }
 
     if job.is_finished:
         data["result"] = job.meta.get("result")
-        # nếu muốn: CLEANUP media tạm nhưng GIỮ video
-        work_dir = job.meta.get("work_dir")
-        if work_dir:
-            for f in os.listdir(work_dir):
-                if not f.endswith(".mp4"):  # giữ video đầu ra
-                    try:
-                        os.remove(os.path.join(work_dir, f))
-                    except:
-                        pass
 
     if job.is_failed:
         data["error"] = job.exc_info
-        # cleanup khi job failed
+
+        # cleanup khi fail
         work_dir = job.meta.get("work_dir")
         if work_dir and os.path.exists(work_dir):
             shutil.rmtree(work_dir, ignore_errors=True)
@@ -175,28 +143,20 @@ def job_status(job_id):
 
 @app.route("/cancel-job/<job_id>", methods=["POST"])
 def cancel_job(job_id):
-    """
-    Hủy job:
-    - Gửi lệnh stop cho worker
-    - Đặt cờ cancel để VideoProcessor dừng sớm
-    - Xoá thư mục work_dir (audio, hình, video tạm)
-    """
+
     try:
         job = Job.fetch(job_id, connection=redis_conn)
-    except Exception:
+    except:
         return jsonify({"success": False, "message": "Job không tồn tại"}), 404
 
-    # Đặt cờ cancel để callback progress biết
     job.meta["cancel"] = True
     job.save_meta()
 
-    # Gửi lệnh stop tới worker (nếu đang chạy)
     try:
         send_stop_job_command(redis_conn, job_id)
-    except Exception:
+    except:
         pass
 
-    # Xoá thư mục làm việc (temp files)
     work_dir = job.meta.get("work_dir")
     if work_dir and os.path.exists(work_dir):
         shutil.rmtree(work_dir, ignore_errors=True)
@@ -206,12 +166,9 @@ def cancel_job(job_id):
 
 @app.route("/video/<path:filename>")
 def preview(filename):
-    """
-    Preview video: filename là path tương đối dưới data/jobs.
-    """
     path = os.path.join(JOBS_DIR, filename)
     if not os.path.exists(path):
-        return jsonify({"error": "File không tồn tại"}), 404
+        return jsonify({"error": "Không tồn tại"}), 404
     return send_file(path, mimetype="video/mp4")
 
 
@@ -219,7 +176,7 @@ def preview(filename):
 def download(filename):
     path = os.path.join(JOBS_DIR, filename)
     if not os.path.exists(path):
-        return jsonify({"error": "File không tồn tại"}), 404
+        return jsonify({"error": "Không tồn tại"}), 404
     return send_file(path, as_attachment=True)
 
 

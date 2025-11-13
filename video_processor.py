@@ -1,152 +1,233 @@
 import os
-import time
 import numpy as np
-from gtts import gTTS
-from pydub import AudioSegment, silence
-from moviepy.editor import (
-    AudioFileClip, VideoFileClip, ImageClip, CompositeVideoClip, concatenate_videoclips
-)
 from PIL import Image, ImageDraw, ImageFont
-import textwrap
+from moviepy.editor import (
+    VideoFileClip,
+    ImageClip,
+    AudioFileClip,
+    concatenate_videoclips,
+    CompositeVideoClip,
+)
+from gtts import gTTS
+import time
 
 
 class VideoProcessor:
-    def __init__(self, orientation, title, content, media_files,
-                 voice_gender, font_style, transition_effect,
-                 enable_subtitle, output_folder, voice_speed=1.0,
-                 progress_callback=None):
+    def __init__(
+        self,
+        orientation,
+        title,
+        content,
+        media_files,
+        voice_gender,
+        font_style,
+        transition_effect,
+        enable_subtitle,
+        voice_speed,
+        output_folder,
+        progress_callback=None,
+    ):
 
         self.orientation = orientation
         self.title = title
         self.content = content
-        self.media_files = media_files
+        self.media_files = media_files or []
         self.voice_gender = voice_gender
         self.font_style = font_style
         self.transition_effect = transition_effect
         self.enable_subtitle = enable_subtitle
-        self.output_folder = output_folder
         self.voice_speed = voice_speed
-        self.progress = progress_callback
+        self.output_folder = output_folder
+        self.progress = progress_callback or (lambda *a, **k: None)
 
         if orientation == "vertical":
             self.width, self.height = 1080, 1920
         else:
             self.width, self.height = 1920, 1080
 
-        self.font_path = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+        self.audio_path = os.path.join(self.output_folder, "audio.mp3")
 
+    # ======================================================
+    # TẠO VOICE
+    # ======================================================
+    def create_voice(self):
+        self.progress(5, 5, "Đang tạo giọng đọc...")
 
-    def update(self, step, percent, msg):
-        if self.progress:
-            self.progress(step, percent, msg)
+        tts = gTTS(self.content, lang="vi", slow=False)
+        tts.save(self.audio_path)
 
+        # speed tuning
+        if self.voice_speed != 1.0:
+            import subprocess
 
-    def generate_audio(self):
-        self.update(1, 10, "Tạo audio từ văn bản...")
-        tts = gTTS(self.title + ". " + self.content, lang="vi")
-        out = os.path.join(self.output_folder, f"audio_{int(time.time())}.mp3")
-        tts.save(out)
-        return out
+            sped = os.path.join(self.output_folder, "audio_sped.mp3")
 
+            subprocess.call(
+                [
+                    "ffmpeg",
+                    "-y",
+                    "-i",
+                    self.audio_path,
+                    "-filter:a",
+                    f"atempo={self.voice_speed}",
+                    sped,
+                ]
+            )
 
-    def detect_silence_segments(self, audio_path):
-        self.update(2, 20, "Phân đoạn phụ đề...")
+            self.audio_path = sped
 
-        audio = AudioSegment.from_file(audio_path, format="mp3")
-        silences = silence.detect_silence(
-            audio,
-            min_silence_len=700,
-            silence_thresh=audio.dBFS - 16
-        )
+    # ======================================================
+    # CẮT SUBTITLE
+    # ======================================================
+    def split_subtitle(self):
+        """Tạo subtitle chia đều theo thời gian dựa vào tổng độ dài audio."""
+
+        self.progress(10, 12, "Đang chia phụ đề...")
+
+        audio = AudioFileClip(self.audio_path)
+        duration = audio.duration
 
         words = self.content.split()
-        if not silences:
-            dur = AudioFileClip(audio_path).duration
-            return [{"text": self.content, "start": 3, "duration": dur - 3}]
+        total_words = len(words)
 
+        # chia phụ đề theo mỗi 2 – 3 giây
+        seg_len = max(8, total_words // max(1, int(duration / 2.5)))
         segments = []
-        prev = 0
-        for start, end in silences:
-            seg_text = " ".join(words[:10])  # mỗi đoạn 10 từ
-            words = words[10:]
 
-            segments.append({
-                "text": seg_text,
-                "start": 3 + prev / 1000,
-                "duration": (start - prev) / 1000
-            })
-            prev = end
+        idx = 0
+        t = 0
+        while idx < total_words:
+            chunk = words[idx : idx + seg_len]
+            text = " ".join(chunk)
+            d = len(chunk) / total_words * duration
+
+            segments.append(
+                {"text": text, "start": t, "duration": d}
+            )
+
+            t += d
+            idx += seg_len
 
         return segments
 
+    # ======================================================
+    # TẠO ẢNH SUBTITLE
+    # ======================================================
+    def create_subtitle_image(self, text, index):
+        txt = text.strip()
 
-    def create_subtitle_image(self, text):
-        img = Image.new("RGBA", (self.width, 300), (0, 0, 0, 0))
+        img = Image.new("RGBA", (self.width, 200), (0, 0, 0, 0))
         draw = ImageDraw.Draw(img)
 
-        font = ImageFont.truetype(self.font_path, 50)
-        wrapped = textwrap.fill(text, width=45)
+        fontsize = 48
+        font = ImageFont.truetype("Arial.ttf", fontsize)
 
-        bbox = draw.textbbox((0, 0), wrapped, font=font)
-        tw = bbox[2] - bbox[0]
-        th = bbox[3] - bbox[1]
+        # tính toán text wrap vừa khung
+        W = self.width - 200
+        lines = []
+        words = txt.split()
+        line = ""
+        for w in words:
+            if draw.textlength(line + w + " ", font=font) < W:
+                line += w + " "
+            else:
+                lines.append(line)
+                line = w + " "
+        lines.append(line)
 
-        x = (self.width - tw) // 2
-        y = (300 - th) // 2
+        h = 50 * len(lines)
+        y = (200 - h) // 2
 
-        draw.text((x, y), wrapped, fill="white", font=font)
+        for l in lines:
+            draw.text((100, y), l, font=font, fill="white")
+            y += 50
 
-        path = os.path.join(self.output_folder, f"sub_{abs(hash(text))}.png")
-        img.save(path)
+        # Lưu ra file để MoviePy load nhanh hơn
+        path = os.path.join(self.output_folder, f"sub_{index}.png")
+        img.save(path, quality=95)
+
         return path
 
+    # ======================================================
+    # TẠO CLIP ẢNH / VIDEO
+    # ======================================================
+    def create_media_clip(self, path, duration):
+        ext = path.lower().split(".")[-1]
 
-    def process_media(self, path, duration):
-        if path.lower().endswith(("png", "jpg", "jpeg")):
-            img = Image.open(path).resize((self.width, self.height))
-            return ImageClip(np.array(img)).set_duration(duration)
-        else:
-            v = VideoFileClip(path)
-            return v.resize((self.width, self.height)).set_duration(duration)
+        if ext in ["mp4", "mov", "avi"]:
+            clip = VideoFileClip(path).resize((self.width, self.height))
+            return clip.set_duration(duration)
 
+        # ảnh
+        img = Image.open(path).convert("RGB")
+        img = img.resize((self.width, self.height), Image.LANCZOS)
+        tmp = os.path.join(self.output_folder, f"img_{abs(hash(path))}.jpg")
+        img.save(tmp, quality=85)
 
+        return ImageClip(tmp).set_duration(duration)
+
+    # ======================================================
+    # RENDER VIDEO
+    # ======================================================
     def create_video(self):
-        audio_path = self.generate_audio()
-        audio_clip = AudioFileClip(audio_path)
+        self.progress(15, 15, "Đang chuẩn bị media...")
 
-        title_clip = ImageClip(np.zeros((self.height, self.width, 3), dtype=np.uint8) + 40)\
-            .set_duration(3)
+        self.create_voice()
 
-        clips = [title_clip]
+        segments = self.split_subtitle()
+
+        # MEDIA
+        media_clips = []
+        equal_dur = sum(seg["duration"] for seg in segments) / max(1, len(self.media_files) or 1)
 
         if self.media_files:
-            per = max(audio_clip.duration - 3, 3) / len(self.media_files)
             for m in self.media_files:
-                clips.append(self.process_media(m, per))
+                media_clips.append(self.create_media_clip(m, equal_dur))
+        else:
+            # nếu không có media → nền đen
+            img = Image.new("RGB", (self.width, self.height), (20, 20, 20))
+            tmp = os.path.join(self.output_folder, "blank.jpg")
+            img.save(tmp)
+            media_clips = [ImageClip(tmp).set_duration(equal_dur)]
 
-        base = concatenate_videoclips(clips, method="compose")
-        final = base.set_audio(audio_clip)
+        self.progress(30, 30, "Đang ghép media...")
 
+        base = concatenate_videoclips(media_clips, method="compose")
+
+        # SUBTITLE
+        self.progress(50, 50, "Đang tạo phụ đề...")
+
+        subclips = []
         if self.enable_subtitle:
-            segments = self.detect_silence_segments(audio_path)
-            subs = []
-            for seg in segments:
-                img = self.create_subtitle_image(seg["text"])
-                sc = ImageClip(img).set_start(seg["start"])\
-                                   .set_duration(seg["duration"])\
-                                   .set_position(("center", int(self.height * 0.8)))
-                subs.append(sc)
-            final = CompositeVideoClip([final] + subs)
+            for i, seg in enumerate(segments):
+                img_path = self.create_subtitle_image(seg["text"], i)
+                sc = (
+                    ImageClip(img_path)
+                    .set_start(seg["start"])
+                    .set_duration(seg["duration"])
+                    .set_position(("center", int(self.height * 0.8)))
+                )
+                subclips.append(sc)
 
-        out = os.path.join(self.output_folder, f"video_{int(time.time())}.mp4")
+        final = CompositeVideoClip([base] + subclips)
+
+        audio = AudioFileClip(self.audio_path)
+        final = final.set_audio(audio)
+
+        out = os.path.join(self.output_folder, "video_result.mp4")
+
+        self.progress(70, 70, "Đang render video...")
+
         final.write_videofile(
             out,
             fps=24,
             codec="libx264",
             audio_codec="aac",
-            preset="veryfast",   # tăng tốc 2–3 lần
-            threads=4,           # tận dụng nhiều CPU
-            logger=None          # giảm log để nhanh hơn
+            preset="veryfast",
+            threads=4,
+            logger=None,
         )
+
+        self.progress(100, 100, "Hoàn tất")
 
         return out

@@ -3,6 +3,9 @@ version: '3.8'
 services:
   redis:
     image: redis:7
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
     ports:
       - "6379:6379"
 
@@ -12,8 +15,7 @@ services:
       - REDIS_HOST=redis
       - REDIS_PORT=6379
     volumes:
-      - ./data/uploads:/app/data/uploads
-      - ./data/outputs:/app/data/outputs
+      - ./data:/app/data
     ports:
       - "5000:5000"
     depends_on:
@@ -25,8 +27,10 @@ services:
       - REDIS_HOST=redis
       - REDIS_PORT=6379
     volumes:
-      - ./data/uploads:/app/data/uploads
-      - ./data/outputs:/app/data/outputs
+      - ./data:/app/data
     command: rq worker -u redis://redis:6379/0 video_jobs
     depends_on:
       - redis
+
+volumes:
+  redis_data:

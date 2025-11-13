@@ -13,11 +13,13 @@ WORKDIR /app
 
 # ========= Install Python Dependencies ==========
 COPY requirements.txt .
-RUN pip install --upgrade pip && pip install -r requirements.txt
+RUN pip install --upgrade pip && pip install --no-cache-dir -r requirements.txt
 
 # Add RQ binary path
 ENV PATH="/usr/local/bin:${PATH}"
 
 COPY . .
+
+ENV PYTHONUNBUFFERED=1
 
 CMD ["python", "app.py"]
