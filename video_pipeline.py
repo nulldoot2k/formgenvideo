@@ -38,13 +38,6 @@ class VideoPipeline:
             'cyan': '&H00FFFF00',
             'green': '&H0000FF00'
         }
-        
-        # Subtitle size mapping
-        self.subtitle_sizes = {
-            'small': 14,
-            'medium': 18,
-            'large': 22
-        }
     
     def create_video(self):
         """Tạo video với các tính năng nâng cao"""
@@ -99,11 +92,9 @@ class VideoPipeline:
             raise
     
     def create_audio_with_voice_type(self):
-        """Tạo audio với voice type (hiện tại gtts chỉ hỗ trợ standard, nhưng có thể mở rộng)"""
+        """Tạo audio với voice type"""
         audio_path = self.output_dir / "voice.mp3"
         
-        # gTTS hiện tại không hỗ trợ voice type khác nhau trực tiếp
-        # Nhưng có thể điều chỉnh bằng pitch và tempo sau này
         tts = gTTS(text=self.data['content'], lang='vi', slow=False)
         tts.save(str(audio_path))
         
@@ -119,7 +110,7 @@ class VideoPipeline:
             subprocess.run(cmd, check=True)
             audio_path = speed_audio
         
-        # Áp dụng voice type effect (nếu cần)
+        # Áp dụng voice type effect
         audio_path = self.apply_voice_type_effect(audio_path)
         
         return audio_path
@@ -133,15 +124,11 @@ class VideoPipeline:
         
         output_path = self.output_dir / f"voice_{voice_type}.mp3"
         
-        # Áp dụng các filter khác nhau cho từng voice type
         if voice_type == 'young':
-            # Giọng trẻ: tăng pitch nhẹ
             filter_str = 'asetrate=48000*1.1,aresample=48000'
         elif voice_type == 'mature':
-            # Giọng trưởng thành: giảm pitch nhẹ
             filter_str = 'asetrate=48000*0.95,aresample=48000'
         elif voice_type == 'robot':
-            # Giọng robot: thêm hiệu ứng cơ khí
             filter_str = 'vibrato=f=5:d=0.5'
         else:
             return audio_path
@@ -181,7 +168,6 @@ class VideoPipeline:
         except:
             font = ImageFont.load_default()
         
-        # Vẽ watermark
         text = "Video Generator Pro v2"
         try:
             bbox = draw.textbbox((0, 0), text, font=font)
@@ -205,7 +191,7 @@ class VideoPipeline:
         
         # Lấy cấu hình subtitle
         position = self.data.get('subtitle_position', 'bottom')
-        size = self.subtitle_sizes.get(self.data.get('subtitle_size', 'medium'), 20)
+        size = int(self.data.get('subtitle_size', 18))
         color = self.subtitle_colors.get(self.data.get('subtitle_color', 'white'), '&H00FFFFFF')
         
         # Xác định alignment và margin dựa trên position
@@ -314,7 +300,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         img = Image.new('RGBA', (self.width, self.height), (0, 0, 0, 0))
         draw = ImageDraw.Draw(img)
         
-        # Lấy font từ config
         font_file = self.font_map.get(self.data.get('font_style', 'arial'))
         try:
             font = ImageFont.truetype(font_file, 42)
@@ -369,48 +354,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         img.save(title_path)
         return title_path
     
-    def render_final_video(self, bg_path, title_path, audio_path, subtitle_path, duration):
-        """Render video cuối cùng với ffmpeg"""
-        output_path = self.output_dir / "final_output.mp4"
-        
-        cmd = [
-            'ffmpeg',
-            '-loop', '1', '-i', str(bg_path),  # Background
-            '-loop', '1', '-i', str(title_path),  # Title overlay
-            '-i', str(audio_path),  # Audio
-            '-filter_complex',
-        ]
-        
-        # Build filter: overlay title lên background, thêm subtitle nếu có
-        if subtitle_path:
-            sub_path_escaped = str(subtitle_path).replace('\\', '/').replace(':', '\\:')
-            filter_str = (
-                f"[0:v][1:v]overlay=0:0:enable='between(t,0,5)'[v1];"
-                f"[v1]subtitles={sub_path_escaped}[outv]"
-            )
-            cmd.extend([filter_str, '-map', '[outv]'])
-        else:
-            filter_str = "[0:v][1:v]overlay=0:0:enable='between(t,0,5)'[outv]"
-            cmd.extend([filter_str, '-map', '[outv]'])
-        
-        cmd.extend([
-            '-map', '2:a',  # Map audio
-            '-c:v', 'libx264',
-            '-preset', 'ultrafast',
-            '-crf', '23',
-            '-c:a', 'aac',
-            '-b:a', '128k',
-            '-t', str(duration),
-            '-y',
-            str(output_path),
-            '-loglevel', 'error'
-        ])
-        
-        print(f"[Pipeline] Running ffmpeg...")
-        subprocess.run(cmd, check=True)
-        
-        return output_path
-    
     def convert_image_to_video(self, image_path, duration):
         """Chuyển ảnh thành video với duration cụ thể"""
         output_path = self.output_dir / "bg_video.mp4"
@@ -432,14 +375,13 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         return output_path
     
     def create_media_slideshow(self, duration):
-        """Tạo slideshow từ media files với transitions"""
+        """Tạo slideshow từ media files với transitions - FIXED VERSION"""
         media_files = self.data.get('media_files', [])
         if not media_files:
             return None
         
         print(f"[Pipeline] Tạo slideshow từ {len(media_files)} files...")
         
-        # Xử lý từng media file
         processed_clips = []
         for idx, media_file in enumerate(media_files):
             try:
@@ -458,13 +400,11 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         
         print(f"[Pipeline] Đã xử lý thành công {len(processed_clips)}/{len(media_files)} files")
         
-        # Tính thời gian cho mỗi clip
-        clip_duration = max(2.0, duration / len(processed_clips))  # Tối thiểu 2s mỗi clip
-        
-        # Tạo video slideshow đơn giản
+        # Tính duration cho mỗi clip
+        clip_duration = max(2.0, duration / len(processed_clips))
         output_path = self.output_dir / "slideshow.mp4"
         
-        # Nếu chỉ có 1 clip, chỉ cần loop nó
+        # Nếu chỉ có 1 clip, loop nó
         if len(processed_clips) == 1:
             cmd = [
                 'ffmpeg',
@@ -480,19 +420,40 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             subprocess.run(cmd, check=True, timeout=60)
             return output_path
         
-        # Nhiều clips: tạo concat list
+        # FIX: Tạo concat file với absolute paths
         concat_file = self.output_dir / "concat_list.txt"
         with open(concat_file, 'w') as f:
             for clip in processed_clips:
-                f.write(f"file '{clip}'\n")
+                # Đảm bảo sử dụng absolute path
+                abs_clip_path = Path(clip).resolve()
+                f.write(f"file '{abs_clip_path}'\n")
         
-        # Concat và loop để đủ duration
-        cmd = [
+        print(f"[Pipeline] Created concat file: {concat_file}")
+        
+        # FIX: Tạo video từ concat rồi mới loop
+        # Bước 1: Concat tất cả clips thành 1 video
+        temp_concat_output = self.output_dir / "temp_concat.mp4"
+        cmd_concat = [
             'ffmpeg',
             '-f', 'concat',
             '-safe', '0',
-            '-stream_loop', '-1',
             '-i', str(concat_file),
+            '-c:v', 'libx264',
+            '-preset', 'ultrafast',
+            '-y',
+            str(temp_concat_output),
+            '-loglevel', 'error'
+        ]
+        
+        print(f"[Pipeline] Step 1: Concatenating clips...")
+        subprocess.run(cmd_concat, check=True, timeout=120)
+        
+        # Bước 2: Loop video đã concat để đủ duration
+        print(f"[Pipeline] Step 2: Looping to match duration {duration}s...")
+        cmd_loop = [
+            'ffmpeg',
+            '-stream_loop', '-1',
+            '-i', str(temp_concat_output),
             '-t', str(duration),
             '-c:v', 'libx264',
             '-preset', 'ultrafast',
@@ -501,23 +462,26 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             '-loglevel', 'error'
         ]
         
-        subprocess.run(cmd, check=True, timeout=120)
+        subprocess.run(cmd_loop, check=True, timeout=120)
+        
+        # Xóa temp file
+        if temp_concat_output.exists():
+            temp_concat_output.unlink()
+        
+        print(f"[Pipeline] ✓ Slideshow created successfully")
         return output_path
     
     def process_media_file(self, media_file, idx):
         """Xử lý từng media file (ảnh hoặc video)"""
         output_path = self.output_dir / f"clip_{idx}.mp4"
         
-        # Kiểm tra file tồn tại
         if not os.path.exists(media_file):
             print(f"[Pipeline] ⚠ File không tồn tại: {media_file}")
             return None
         
-        # Kiểm tra loại file
         ext = Path(media_file).suffix.lower()
         
         if ext in ['.jpg', '.jpeg', '.png', '.gif']:
-            # Xử lý ảnh: resize và convert sang video 3s
             cmd = [
                 'ffmpeg',
                 '-loop', '1',
@@ -531,7 +495,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 '-loglevel', 'error'
             ]
         elif ext in ['.mp4', '.avi', '.mov', '.mkv']:
-            # Xử lý video: resize và cắt 3s
             cmd = [
                 'ffmpeg',
                 '-i', media_file,
@@ -539,7 +502,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 '-c:v', 'libx264',
                 '-t', '3',
                 '-pix_fmt', 'yuv420p',
-                '-an',  # Loại bỏ audio từ video gốc
+                '-an',
                 '-y',
                 str(output_path),
                 '-loglevel', 'error'
@@ -561,13 +524,12 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         
         cmd = [
             'ffmpeg',
-            '-i', str(bg_video_path),  # Background video (từ media hoặc default)
-            '-loop', '1', '-i', str(title_path),  # Title overlay
-            '-i', str(audio_path),  # Audio
+            '-i', str(bg_video_path),
+            '-loop', '1', '-i', str(title_path),
+            '-i', str(audio_path),
             '-filter_complex',
         ]
         
-        # Build filter: overlay title lên background video, thêm subtitle nếu có
         if subtitle_path:
             sub_path_escaped = str(subtitle_path).replace('\\', '/').replace(':', '\\:')
             filter_str = (
@@ -580,7 +542,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             cmd.extend([filter_str, '-map', '[outv]'])
         
         cmd.extend([
-            '-map', '2:a',  # Map audio
+            '-map', '2:a',
             '-c:v', 'libx264',
             '-preset', 'ultrafast',
             '-crf', '23',

@@ -252,20 +252,48 @@ textarea {
     font-size:40px;
     margin-bottom:10px;
 }
-#fileList {
+#fileListContainer {
     margin-top:12px;
     padding:12px;
     background:#f9f9f9;
     border-radius:10px;
-    font-size:13px;
-    color:#444;
-    max-height:280px;
-    overflow-y:auto;
+    display:none;
+}
+.file-list-header {
+    display:flex;
+    justify-content:space-between;
+    align-items:center;
+    margin-bottom:10px;
+    padding:10px;
+    background:#f0f0f0;
+    border-radius:8px;
+}
+#fileCount {
+    color:#333;
+    font-weight:600;
+}
+.btn-clear-all {
+    padding:6px 12px;
+    background:#ffe6ea;
+    color:#d01c3f;
+    border:2px solid #ffc5d0;
+    border-radius:6px;
+    cursor:pointer;
+    font-size:12px;
+    font-weight:600;
+    transition:all .2s;
+    border:none;
+}
+.btn-clear-all:hover {
+    background:#ffd4dd;
+    transform:scale(1.05);
 }
 #fileItems {
     display:flex;
     flex-direction:column;
     gap:8px;
+    max-height:280px;
+    overflow-y:auto;
 }
 .file-item {
     display:flex;
@@ -297,6 +325,7 @@ textarea {
 .file-size {
     color:#888;
     font-size:12px;
+    margin-left:8px;
 }
 .btn-remove-file {
     padding:6px 12px;
@@ -308,23 +337,9 @@ textarea {
     font-size:12px;
     font-weight:600;
     transition:all .2s;
+    border:none;
 }
 .btn-remove-file:hover {
-    background:#ffd4dd;
-    transform:scale(1.05);
-}
-.btn-clear-all {
-    padding:6px 12px;
-    background:#ffe6ea;
-    color:#d01c3f;
-    border:2px solid #ffc5d0;
-    border-radius:6px;
-    cursor:pointer;
-    font-size:12px;
-    font-weight:600;
-    transition:all .2s;
-}
-.btn-clear-all:hover {
     background:#ffd4dd;
     transform:scale(1.05);
 }
@@ -573,12 +588,13 @@ input[type="range"]::-moz-range-thumb {
                             <small>Ảnh: JPG, PNG | Video: MP4, AVI, MOV | Tối đa 30 files</small>
                         </div>
                         <input type="file" id="mediaInput" name="media" hidden multiple accept="image/*,video/*">
-                        <div id="fileListContainer" style="display:none;margin-top:12px;">
-                            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;padding:10px;background:#f0f0f0;border-radius:8px;">
-                                <strong id="fileCount" style="color:#333;">Đã chọn 0 file(s)</strong>
-                                <button type="button" id="clearAllBtn" style="padding:6px 12px;background:#ffe6ea;color:#d01c3f;border:2px solid #ffc5d0;border-radius:6px;cursor:pointer;font-size:12px;font-weight:600;">🗑️ Xóa tất cả</button>
+                        
+                        <div id="fileListContainer">
+                            <div class="file-list-header">
+                                <strong id="fileCount">Đã chọn 0 file(s)</strong>
+                                <button type="button" class="btn-clear-all" id="clearAllBtn">🗑️ Xóa tất cả</button>
                             </div>
-                            <div id="fileItems" style="display:flex;flex-direction:column;gap:8px;max-height:250px;overflow-y:auto;"></div>
+                            <div id="fileItems"></div>
                         </div>
 
                         <label>Font chữ</label>
@@ -673,12 +689,11 @@ input[type="range"]::-moz-range-thumb {
                                 <option value="middle">Chính giữa (Middle)</option>
                             </select>
 
-                            <label>Kích thước phụ đề</label>
-                            <select name="subtitle_size">
-                                <option value="small">Nhỏ (16px)</option>
-                                <option value="medium" selected>Vừa (20px)</option>
-                                <option value="large">Lớn (24px)</option>
-                            </select>
+                            <label>Kích thước phụ đề: <span class="range-value" id="subtitleSizeValue">18px</span></label>
+                            <div class="range-input">
+                                <input type="range" name="subtitle_size" id="subtitleSizeRange" min="10" max="24" step="1" value="18">
+                            </div>
+                            <div class="example-text">10px (nhỏ) → 24px (lớn)</div>
 
                             <label>Màu phụ đề</label>
                             <select name="subtitle_color">
@@ -721,7 +736,7 @@ input[type="range"]::-moz-range-thumb {
 <script>
 const uploadBox = document.getElementById("uploadBox");
 const mediaInput = document.getElementById("mediaInput");
-const fileList = document.getElementById("fileList");
+const fileListContainer = document.getElementById("fileListContainer");
 const fileItems = document.getElementById("fileItems");
 const fileCount = document.getElementById("fileCount");
 const clearAllBtn = document.getElementById("clearAllBtn");
@@ -739,6 +754,8 @@ const downloadBtn = document.getElementById("downloadBtn");
 const videoForm = document.getElementById("videoForm");
 const speedRange = document.getElementById("speedRange");
 const speedValue = document.getElementById("speedValue");
+const subtitleSizeRange = document.getElementById("subtitleSizeRange");
+const subtitleSizeValue = document.getElementById("subtitleSizeValue");
 const subtitleCheckbox = document.getElementById("subtitleCheckbox");
 const subtitleOptions = document.getElementById("subtitleOptions");
 
@@ -753,32 +770,29 @@ uploadBox.onclick = () => mediaInput.click();
 mediaInput.addEventListener("change", () => {
     const newFiles = Array.from(mediaInput.files);
     
-    // Thêm file mới vào danh sách
     for(const file of newFiles) {
-        // Kiểm tra trùng lặp
         const isDuplicate = selectedFiles.some(f => f.name === file.name && f.size === file.size);
         if(!isDuplicate) {
             selectedFiles.push(file);
         }
     }
     
-    // Kiểm tra giới hạn
     if(selectedFiles.length > 30) {
         alert("⚠️ Tối đa 30 files! Đã giữ lại 30 file đầu tiên.");
         selectedFiles = selectedFiles.slice(0, 30);
     }
     
     updateFileList();
-    mediaInput.value = ""; // Reset input để có thể chọn lại
+    mediaInput.value = "";
 });
 
 function updateFileList() {
     if(selectedFiles.length === 0) {
-        fileList.style.display = "none";
+        fileListContainer.style.display = "none";
         return;
     }
     
-    fileList.style.display = "block";
+    fileListContainer.style.display = "block";
     fileCount.textContent = `Đã chọn ${selectedFiles.length} file(s)`;
     fileItems.innerHTML = "";
     
@@ -793,8 +807,8 @@ function updateFileList() {
             <div class="file-info">
                 <span class="file-icon">${icon}</span>
                 <div>
-                    <div class="file-name">${file.name}</div>
-                    <div class="file-size">${size} MB</div>
+                    <span class="file-name">${file.name}</span>
+                    <span class="file-size">(${size} MB)</span>
                 </div>
             </div>
             <button type="button" class="btn-remove-file" data-index="${index}">
@@ -805,7 +819,6 @@ function updateFileList() {
         fileItems.appendChild(fileItem);
     });
     
-    // Gắn sự kiện xóa cho từng file
     document.querySelectorAll('.btn-remove-file').forEach(btn => {
         btn.addEventListener('click', (e) => {
             const index = parseInt(e.target.getAttribute('data-index'));
@@ -826,7 +839,6 @@ clearAllBtn.addEventListener('click', () => {
     }
 });
 
-// Chip radio handlers
 document.querySelectorAll(".chip input").forEach(r => {
     r.addEventListener("change", () => {
         const name = r.name;
@@ -836,7 +848,6 @@ document.querySelectorAll(".chip input").forEach(r => {
     });
 });
 
-// Voice option handlers
 document.querySelectorAll(".voice-option input").forEach(r => {
     r.addEventListener("change", () => {
         document.querySelectorAll(".voice-option").forEach(x => {
@@ -846,12 +857,14 @@ document.querySelectorAll(".voice-option input").forEach(r => {
     });
 });
 
-// Speed range handler
 speedRange.addEventListener("input", (e) => {
     speedValue.textContent = e.target.value + "x";
 });
 
-// Subtitle checkbox handler
+subtitleSizeRange.addEventListener("input", (e) => {
+    subtitleSizeValue.textContent = e.target.value + "px";
+});
+
 subtitleCheckbox.addEventListener("click", (e) => {
     if(e.target.tagName === 'LABEL') {
         const checkbox = subtitleCheckbox.querySelector('input[type="checkbox"]');
@@ -863,7 +876,6 @@ subtitleCheckbox.addEventListener("click", (e) => {
     subtitleOptions.style.display = checked ? "block" : "none";
 });
 
-// Initialize subtitle options visibility
 subtitleOptions.style.display = subtitleCheckbox.querySelector('input[type="checkbox"]').checked ? "block" : "none";
 
 function addLog(text, type = 'info') {
@@ -917,7 +929,6 @@ videoForm.addEventListener("submit", async (e) => {
 
     const fd = new FormData(videoForm);
     
-    // Xóa field media cũ và thêm lại từ selectedFiles
     fd.delete('media');
     selectedFiles.forEach(file => {
         fd.append('media', file);
