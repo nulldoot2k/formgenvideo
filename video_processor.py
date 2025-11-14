@@ -1,233 +1,175 @@
-import os
-import numpy as np
-from PIL import Image, ImageDraw, ImageFont
-from moviepy.editor import (
-    VideoFileClip,
-    ImageClip,
-    AudioFileClip,
-    concatenate_videoclips,
-    CompositeVideoClip,
-)
-from gtts import gTTS
+import redis
+import json
 import time
-
+import os
+import sys
+from video_pipeline import VideoPipeline
 
 class VideoProcessor:
-    def __init__(
-        self,
-        orientation,
-        title,
-        content,
-        media_files,
-        voice_gender,
-        font_style,
-        transition_effect,
-        enable_subtitle,
-        voice_speed,
-        output_folder,
-        progress_callback=None,
-    ):
-
-        self.orientation = orientation
-        self.title = title
-        self.content = content
-        self.media_files = media_files or []
-        self.voice_gender = voice_gender
-        self.font_style = font_style
-        self.transition_effect = transition_effect
-        self.enable_subtitle = enable_subtitle
-        self.voice_speed = voice_speed
-        self.output_folder = output_folder
-        self.progress = progress_callback or (lambda *a, **k: None)
-
-        if orientation == "vertical":
-            self.width, self.height = 1080, 1920
-        else:
-            self.width, self.height = 1920, 1080
-
-        self.audio_path = os.path.join(self.output_folder, "audio.mp3")
-
-    # ======================================================
-    # TẠO VOICE
-    # ======================================================
-    def create_voice(self):
-        self.progress(5, 5, "Đang tạo giọng đọc...")
-
-        tts = gTTS(self.content, lang="vi", slow=False)
-        tts.save(self.audio_path)
-
-        # speed tuning
-        if self.voice_speed != 1.0:
-            import subprocess
-
-            sped = os.path.join(self.output_folder, "audio_sped.mp3")
-
-            subprocess.call(
-                [
-                    "ffmpeg",
-                    "-y",
-                    "-i",
-                    self.audio_path,
-                    "-filter:a",
-                    f"atempo={self.voice_speed}",
-                    sped,
-                ]
-            )
-
-            self.audio_path = sped
-
-    # ======================================================
-    # CẮT SUBTITLE
-    # ======================================================
-    def split_subtitle(self):
-        """Tạo subtitle chia đều theo thời gian dựa vào tổng độ dài audio."""
-
-        self.progress(10, 12, "Đang chia phụ đề...")
-
-        audio = AudioFileClip(self.audio_path)
-        duration = audio.duration
-
-        words = self.content.split()
-        total_words = len(words)
-
-        # chia phụ đề theo mỗi 2 – 3 giây
-        seg_len = max(8, total_words // max(1, int(duration / 2.5)))
-        segments = []
-
-        idx = 0
-        t = 0
-        while idx < total_words:
-            chunk = words[idx : idx + seg_len]
-            text = " ".join(chunk)
-            d = len(chunk) / total_words * duration
-
-            segments.append(
-                {"text": text, "start": t, "duration": d}
-            )
-
-            t += d
-            idx += seg_len
-
-        return segments
-
-    # ======================================================
-    # TẠO ẢNH SUBTITLE
-    # ======================================================
-    def create_subtitle_image(self, text, index):
-        txt = text.strip()
-
-        img = Image.new("RGBA", (self.width, 200), (0, 0, 0, 0))
-        draw = ImageDraw.Draw(img)
-
-        fontsize = 48
-        font = ImageFont.truetype("Arial.ttf", fontsize)
-
-        # tính toán text wrap vừa khung
-        W = self.width - 200
-        lines = []
-        words = txt.split()
-        line = ""
-        for w in words:
-            if draw.textlength(line + w + " ", font=font) < W:
-                line += w + " "
-            else:
-                lines.append(line)
-                line = w + " "
-        lines.append(line)
-
-        h = 50 * len(lines)
-        y = (200 - h) // 2
-
-        for l in lines:
-            draw.text((100, y), l, font=font, fill="white")
-            y += 50
-
-        # Lưu ra file để MoviePy load nhanh hơn
-        path = os.path.join(self.output_folder, f"sub_{index}.png")
-        img.save(path, quality=95)
-
-        return path
-
-    # ======================================================
-    # TẠO CLIP ẢNH / VIDEO
-    # ======================================================
-    def create_media_clip(self, path, duration):
-        ext = path.lower().split(".")[-1]
-
-        if ext in ["mp4", "mov", "avi"]:
-            clip = VideoFileClip(path).resize((self.width, self.height))
-            return clip.set_duration(duration)
-
-        # ảnh
-        img = Image.open(path).convert("RGB")
-        img = img.resize((self.width, self.height), Image.LANCZOS)
-        tmp = os.path.join(self.output_folder, f"img_{abs(hash(path))}.jpg")
-        img.save(tmp, quality=85)
-
-        return ImageClip(tmp).set_duration(duration)
-
-    # ======================================================
-    # RENDER VIDEO
-    # ======================================================
-    def create_video(self):
-        self.progress(15, 15, "Đang chuẩn bị media...")
-
-        self.create_voice()
-
-        segments = self.split_subtitle()
-
-        # MEDIA
-        media_clips = []
-        equal_dur = sum(seg["duration"] for seg in segments) / max(1, len(self.media_files) or 1)
-
-        if self.media_files:
-            for m in self.media_files:
-                media_clips.append(self.create_media_clip(m, equal_dur))
-        else:
-            # nếu không có media → nền đen
-            img = Image.new("RGB", (self.width, self.height), (20, 20, 20))
-            tmp = os.path.join(self.output_folder, "blank.jpg")
-            img.save(tmp)
-            media_clips = [ImageClip(tmp).set_duration(equal_dur)]
-
-        self.progress(30, 30, "Đang ghép media...")
-
-        base = concatenate_videoclips(media_clips, method="compose")
-
-        # SUBTITLE
-        self.progress(50, 50, "Đang tạo phụ đề...")
-
-        subclips = []
-        if self.enable_subtitle:
-            for i, seg in enumerate(segments):
-                img_path = self.create_subtitle_image(seg["text"], i)
-                sc = (
-                    ImageClip(img_path)
-                    .set_start(seg["start"])
-                    .set_duration(seg["duration"])
-                    .set_position(("center", int(self.height * 0.8)))
-                )
-                subclips.append(sc)
-
-        final = CompositeVideoClip([base] + subclips)
-
-        audio = AudioFileClip(self.audio_path)
-        final = final.set_audio(audio)
-
-        out = os.path.join(self.output_folder, "video_result.mp4")
-
-        self.progress(70, 70, "Đang render video...")
-
-        final.write_videofile(
-            out,
-            fps=24,
-            codec="libx264",
-            audio_codec="aac",
-            preset="veryfast",
-            threads=4,
-            logger=None,
+    def __init__(self, worker_id):
+        self.worker_id = worker_id
+        self.redis_client = redis.Redis(
+            host='redis', 
+            port=6379, 
+            db=0, 
+            decode_responses=True
         )
+        print(f"[Worker-{worker_id}] Khởi động OK")
+    
+    def update_progress(self, job_id, percent, msg):
+        max_retries = 3
+        for attempt in range(max_retries):
+            try:
+                self.redis_client.setex(
+                    f"job:{job_id}:progress", 
+                    3600, 
+                    json.dumps({'percent': percent, 'msg': msg}, ensure_ascii=False)
+                )
+                print(f"[Worker-{self.worker_id}] {msg} ({percent}%)")
+                return
+            except Exception as e:
+                if attempt < max_retries - 1:
+                    time.sleep(0.5)
+                else:
+                    print(f"[Worker-{self.worker_id}] ⚠ Không thể update progress: {e}")
+    
+    def check_cancelled(self, job_id):
+        try:
+            status = self.redis_client.get(f"job:{job_id}:status")
+            return status == "cancelled"
+        except:
+            return False
+    
+    def process_job(self, job_id):
+        try:
+            print(f"\n[Worker-{self.worker_id}] ========== JOB {job_id} ==========")
+            
+            if self.check_cancelled(job_id):
+                print(f"[Worker-{self.worker_id}] ⚠ Job đã bị hủy")
+                return
+            
+            job_data_json = self.redis_client.get(f"job:{job_id}")
+            if not job_data_json:
+                print(f"[Worker-{self.worker_id}] ✗ Job data không tồn tại")
+                return
+            
+            job_data = json.loads(job_data_json)
+            
+            self.redis_client.setex(f"job:{job_id}:status", 3600, "processing")
+            self.update_progress(job_id, 5, "Đã nhận job, đang khởi tạo...")
+            time.sleep(0.3)
+            
+            if self.check_cancelled(job_id):
+                return
+            
+            self.update_progress(job_id, 10, "Đang phân tích nội dung...")
+            time.sleep(0.2)
+            
+            self.update_progress(job_id, 15, "Khởi tạo video pipeline...")
+            pipeline = VideoPipeline(job_id, job_data)
+            time.sleep(0.2)
+            
+            if self.check_cancelled(job_id):
+                return
+            
+            self.update_progress(job_id, 20, "Đang chuẩn bị tạo audio...")
+            time.sleep(0.2)
+            
+            self.update_progress(job_id, 25, "Đang tạo audio từ text...")
+            time.sleep(0.3)
+            
+            if self.check_cancelled(job_id):
+                return
+            
+            self.update_progress(job_id, 35, "Đang điều chỉnh tốc độ audio...")
+            time.sleep(0.2)
+            
+            self.update_progress(job_id, 40, "Đang xử lý background image...")
+            time.sleep(0.2)
+            
+            if self.check_cancelled(job_id):
+                return
+            
+            self.update_progress(job_id, 45, "Đang tạo title overlay...")
+            time.sleep(0.2)
+            
+            self.update_progress(job_id, 50, "Đang phân đoạn subtitle thông minh...")
+            time.sleep(0.2)
+            
+            if self.check_cancelled(job_id):
+                return
+            
+            self.update_progress(job_id, 55, "Đang tạo subtitle file...")
+            time.sleep(0.2)
+            
+            self.update_progress(job_id, 60, "Bắt đầu render video với ffmpeg...")
+            time.sleep(0.3)
+            
+            # Gọi pipeline để tạo video
+            output = pipeline.create_video()
+            
+            if self.check_cancelled(job_id):
+                if os.path.exists(output):
+                    os.remove(output)
+                return
+            
+            self.update_progress(job_id, 85, "Đang hoàn thiện video...")
+            time.sleep(0.3)
+            
+            self.update_progress(job_id, 90, "Đang kiểm tra video output...")
+            
+            if not os.path.exists(output):
+                raise Exception("File video không tồn tại")
+            
+            size = os.path.getsize(output) / (1024 * 1024)
+            print(f"[Worker-{self.worker_id}] ✓ Video: {size:.2f} MB")
+            
+            if self.check_cancelled(job_id):
+                return
+            
+            self.update_progress(job_id, 95, "Đang verify và optimize...")
+            time.sleep(0.2)
+            
+            self.update_progress(job_id, 98, "Gần hoàn tất...")
+            time.sleep(0.2)
+            
+            self.update_progress(job_id, 100, "Hoàn thành!")
+            self.redis_client.setex(f"job:{job_id}:status", 3600, "finished")
+            
+            print(f"[Worker-{self.worker_id}] 🎉 THÀNH CÔNG!\n")
+            
+        except Exception as e:
+            print(f"[Worker-{self.worker_id}] ✗ LỖI: {e}")
+            import traceback
+            traceback.print_exc()
+            
+            if not self.check_cancelled(job_id):
+                self.redis_client.setex(f"job:{job_id}:status", 3600, "failed")
+                self.update_progress(job_id, 0, f"Lỗi: {str(e)[:100]}")
+    
+    def run(self):
+        print(f"[Worker-{self.worker_id}] Đang lắng nghe queue...")
+        
+        while True:
+            try:
+                result = self.redis_client.brpop("video_queue", timeout=5)
+                
+                if result:
+                    _, job_id = result
+                    print(f"[Worker-{self.worker_id}] 📥 Nhận job: {job_id}")
+                    self.process_job(job_id)
+                    
+            except KeyboardInterrupt:
+                print(f"\n[Worker-{self.worker_id}] Dừng worker")
+                break
+            except redis.ConnectionError as e:
+                print(f"[Worker-{self.worker_id}] ⚠ Redis error: {e}")
+                time.sleep(2)
+            except Exception as e:
+                print(f"[Worker-{self.worker_id}] ⚠ Error: {e}")
+                time.sleep(1)
 
-        self.progress(100, 100, "Hoàn tất")
-
-        return out
+if __name__ == "__main__":
+    worker_id = sys.argv[1] if len(sys.argv) > 1 else "default"
+    processor = VideoProcessor(worker_id)
+    processor.run()

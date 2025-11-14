@@ -1,25 +1,30 @@
 FROM python:3.10-slim
 
-# ========= System Tools ==========
 RUN apt-get update && apt-get install -y \
     ffmpeg \
-    git \
-    build-essential \
-    libsndfile1 \
+    libsm6 \
+    libxext6 \
+    libxrender-dev \
+    libgomp1 \
+    fonts-dejavu-core \
+    fontconfig \
     && rm -rf /var/lib/apt/lists/*
 
-# ========= Workdir ==========
+# KHÔNG CÀI IMAGEMAGICK - DÙNG PIL THAY THẾ
+
 WORKDIR /app
 
-# ========= Install Python Dependencies ==========
 COPY requirements.txt .
-RUN pip install --upgrade pip && pip install --no-cache-dir -r requirements.txt
-
-# Add RQ binary path
-ENV PATH="/usr/local/bin:${PATH}"
+RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 
-ENV PYTHONUNBUFFERED=1
+RUN mkdir -p /app/data/uploads /app/data/outputs
+
+# Set environment variables
+ENV FFMPEG_BINARY=/usr/bin/ffmpeg
+ENV IMAGEMAGICK_BINARY=""
+
+EXPOSE 5000
 
 CMD ["python", "app.py"]

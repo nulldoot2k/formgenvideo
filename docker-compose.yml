@@ -2,35 +2,50 @@ version: '3.8'
 
 services:
   redis:
-    image: redis:7
-    command: ["redis-server", "--appendonly", "yes"]
-    volumes:
-      - redis_data:/data
+    image: redis:7-alpine
+    container_name: video_redis
     ports:
       - "6379:6379"
-
-  web:
-    build: .
-    environment:
-      - REDIS_HOST=redis
-      - REDIS_PORT=6379
+    networks:
+      - video_network
     volumes:
-      - ./data:/app/data
+      - redis_data:/data
+
+  master:
+    build: .
+    container_name: video_master
     ports:
       - "5000:5000"
     depends_on:
       - redis
+    networks:
+      - video_network
+    volumes:
+      - ./data:/app/data
+      - ./templates:/app/templates
+    environment:
+      - FLASK_APP=app.py
+      - FLASK_ENV=development
+    command: python app.py
 
   worker:
     build: .
-    environment:
-      - REDIS_HOST=redis
-      - REDIS_PORT=6379
-    volumes:
-      - ./data:/app/data
-    command: rq worker -u redis://redis:6379/0 video_jobs
     depends_on:
       - redis
+      - master
+    networks:
+      - video_network
+    volumes:
+      - ./data:/app/data
+    environment:
+      - WORKER_ID=${HOSTNAME}
+    command: sh -c 'python video_processor.py ${HOSTNAME}'
+    deploy:
+      replicas: 3
+
+networks:
+  video_network:
+    driver: bridge
 
 volumes:
   redis_data:
