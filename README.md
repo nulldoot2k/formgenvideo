@@ -22,7 +22,7 @@ Kiến trúc
 
 Run command
 ```
-docker-compose up --scale worker=3 --build -d
+docker-compose up --scale worker=2 --build -d
 ```
 
 Uninstall
