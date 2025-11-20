@@ -7,6 +7,7 @@ import numpy as np
 import re
 import warnings
 import random
+import json
 warnings.filterwarnings('ignore')
 
 class VideoPipeline:
@@ -42,45 +43,49 @@ class VideoPipeline:
     def create_video(self):
         """Tạo video với các tính năng nâng cao"""
         try:
-            print(f"[Pipeline] === BẮT ĐẦU TẠO VIDEO V2.0 ===")
+            print(f"[Pipeline] === BẮT ĐẦU TẠO VIDEO V2.1 (FIXED) ===")
             
-            # 1. Tạo audio với voice type
-            print(f"[Pipeline] 1. Tạo audio với voice type...")
-            audio_path = self.create_audio_with_voice_type()
-            print(f"[Pipeline] ✓ Audio: {audio_path}")
+            # 1. Tạo audio GỐC trước (chưa speed, chưa effect)
+            print(f"[Pipeline] 1. Tạo audio gốc...")
+            original_audio = self.create_original_audio()
+            original_duration = self.get_audio_duration(original_audio)
+            print(f"[Pipeline] ✓ Audio gốc: {original_audio} (duration: {original_duration:.2f}s)")
             
-            # 2. Lấy duration
-            duration = self.get_audio_duration(audio_path)
-            print(f"[Pipeline] Duration: {duration:.2f}s")
+            # 2. Apply voice speed và effects
+            print(f"[Pipeline] 2. Apply voice speed và effects...")
+            final_audio = self.apply_voice_speed_and_effects(original_audio)
+            final_duration = self.get_audio_duration(final_audio)
+            speed = self.data.get('voice_speed', 1.0)
+            print(f"[Pipeline] ✓ Audio final: {final_audio} (duration: {final_duration:.2f}s, speed: {speed}x)")
             
             # 3. Kiểm tra có media files không
             has_media = len(self.data.get('media_files', [])) > 0
             
             if has_media:
-                print(f"[Pipeline] 2. Xử lý {len(self.data['media_files'])} media files...")
-                bg_video_path = self.create_media_slideshow(duration)
+                print(f"[Pipeline] 3. Xử lý {len(self.data['media_files'])} media files...")
+                bg_video_path = self.create_media_slideshow(final_duration)
                 print(f"[Pipeline] ✓ Media slideshow: {bg_video_path}")
             else:
-                print(f"[Pipeline] 2. Tạo background mặc định...")
+                print(f"[Pipeline] 3. Tạo background mặc định...")
                 bg_path = self.create_background()
-                bg_video_path = self.convert_image_to_video(bg_path, duration)
+                bg_video_path = self.convert_image_to_video(bg_path, final_duration)
                 print(f"[Pipeline] ✓ Background video: {bg_video_path}")
             
-            # 4. Tạo subtitle file (nếu bật)
+            # 4. Tạo subtitle - TRUYỀN CẢ ORIGINAL VÀ FINAL DURATION
             subtitle_path = None
             if self.data['enable_subtitle']:
-                print(f"[Pipeline] 3. Tạo subtitle thông minh...")
-                subtitle_path = self.create_smart_subtitle_file(duration)
+                print(f"[Pipeline] 4. Tạo subtitle TikTok style...")
+                subtitle_path = self.create_tiktok_style_subtitle(original_duration, final_duration)
                 print(f"[Pipeline] ✓ Subtitle: {subtitle_path}")
             
             # 5. Tạo title overlay
-            print(f"[Pipeline] 4. Tạo title overlay...")
+            print(f"[Pipeline] 5. Tạo title overlay...")
             title_path = self.create_title_image()
             print(f"[Pipeline] ✓ Title: {title_path}")
             
             # 6. Render video với ffmpeg
-            print(f"[Pipeline] 5. Render video với ffmpeg...")
-            output_path = self.render_final_video_with_media(bg_video_path, title_path, audio_path, subtitle_path, duration)
+            print(f"[Pipeline] 6. Render video với ffmpeg...")
+            output_path = self.render_final_video_with_media(bg_video_path, title_path, final_audio, subtitle_path, final_duration)
             
             print(f"[Pipeline] ✓✓✓ VIDEO HOÀN THÀNH: {output_path}")
             return output_path
@@ -91,29 +96,56 @@ class VideoPipeline:
             traceback.print_exc()
             raise
     
-    def create_audio_with_voice_type(self):
-        """Tạo audio với voice type"""
-        audio_path = self.output_dir / "voice.mp3"
-        
-        tts = gTTS(text=self.data['content'], lang='vi', slow=False)
+    def create_original_audio(self):
+        """Tạo audio gốc (chưa speed, chưa effect)"""
+        audio_path = self.output_dir / "voice_original.mp3"
+        tts = gTTS(text=self.data['content'], lang='vi', slow=False, lang_check=False)
         tts.save(str(audio_path))
+        return audio_path
+    
+    def apply_voice_speed_and_effects(self, original_audio):
+        """Apply voice speed và effects lên audio gốc"""
+        audio_path = original_audio
         
-        # Điều chỉnh tốc độ
-        if self.data['voice_speed'] != 1.0:
+        # 1. Apply speed
+        speed = self.data.get('voice_speed', 1.0)
+        if speed != 1.0:
             speed_audio = self.output_dir / "voice_speed.mp3"
+            
+            if 0.5 <= speed <= 2.0:
+                filter_str = f'atempo={speed}'
+            elif speed < 0.5:
+                filter_str = 'atempo=0.5,atempo=' + str(speed/0.5)
+            else:
+                filter_str = 'atempo=2.0,atempo=' + str(speed/2.0)
+            
             cmd = [
                 'ffmpeg', '-i', str(audio_path),
-                '-filter:a', f'atempo={self.data["voice_speed"]}',
+                '-filter:a', filter_str,
                 '-y', str(speed_audio),
                 '-loglevel', 'error'
             ]
             subprocess.run(cmd, check=True)
             audio_path = speed_audio
+            print(f"[Pipeline]   ✓ Applied speed {speed}x")
         
-        # Áp dụng voice type effect
+        # 2. Apply voice type effect
         audio_path = self.apply_voice_type_effect(audio_path)
         
-        return audio_path
+        # 3. Normalize
+        normalized_audio = self.output_dir / "voice_final.mp3"
+        cmd = [
+            'ffmpeg', '-i', str(audio_path),
+            '-filter:a', 'loudnorm=I=-16:TP=-1.5:LRA=11',
+            '-y', str(normalized_audio),
+            '-loglevel', 'error'
+        ]
+        try:
+            subprocess.run(cmd, check=True)
+            print(f"[Pipeline]   ✓ Normalized audio")
+            return normalized_audio
+        except:
+            return audio_path
     
     def apply_voice_type_effect(self, audio_path):
         """Áp dụng hiệu ứng dựa trên voice type"""
@@ -125,11 +157,11 @@ class VideoPipeline:
         output_path = self.output_dir / f"voice_{voice_type}.mp3"
         
         if voice_type == 'young':
-            filter_str = 'asetrate=48000*1.1,aresample=48000'
+            filter_str = 'asetrate=48000*1.12,aresample=48000,bass=g=2'
         elif voice_type == 'mature':
-            filter_str = 'asetrate=48000*0.95,aresample=48000'
+            filter_str = 'asetrate=48000*0.92,aresample=48000,bass=g=3'
         elif voice_type == 'robot':
-            filter_str = 'vibrato=f=5:d=0.5'
+            filter_str = 'vibrato=f=5:d=0.5,chorus=0.5:0.9:50:0.4:0.25:2'
         else:
             return audio_path
         
@@ -141,6 +173,7 @@ class VideoPipeline:
                 '-loglevel', 'error'
             ]
             subprocess.run(cmd, check=True)
+            print(f"[Pipeline]   ✓ Applied voice type: {voice_type}")
             return output_path
         except:
             print(f"[Pipeline] ⚠ Không thể áp dụng voice effect, dùng bản gốc")
@@ -156,6 +189,144 @@ class VideoPipeline:
         ]
         result = subprocess.run(cmd, capture_output=True, text=True)
         return float(result.stdout.strip())
+    
+    def create_tiktok_style_subtitle(self, original_duration, final_duration):
+        subtitle_path = self.output_dir / "subtitles.ass"
+        text = self.data['content'].strip()
+
+        # Tách từ CHÍNH XÁC - chỉ lấy từ thực sự, không lấy dấu câu riêng
+        words = []
+        for word in text.split():
+            # Loại bỏ dấu câu ở đầu/cuối nhưng giữ lại info về dấu câu
+            clean_word = word.strip('.,!?;:\"\'()[]{}')
+            if clean_word:
+                has_pause = bool(re.search(r'[.,!?;:]', word))
+                words.append({
+                    'text': clean_word,
+                    'has_pause': has_pause,
+                    'is_long': len(clean_word) > 8
+                })
+        
+        if not words:
+            return None
+
+        total_words = len(words)
+        
+        # TÍNH TIMING CHUẨN: Dựa trên ORIGINAL duration, sau đó scale theo speed
+        voice_speed = self.data.get('voice_speed', 1.0)
+        
+        # Duration thực tế cho mỗi từ (trước khi apply speed)
+        base_duration_per_word = original_duration / total_words
+        
+        # Scale theo speed: speed càng cao, thời gian mỗi từ càng ngắn
+        adjusted_duration_per_word = base_duration_per_word / voice_speed
+
+        # SIZE CHUẨN 100% - KHÔNG SCALE
+        user_size = int(self.data.get('subtitle_size', 52))
+        font_size = user_size  # Giữ NGUYÊN kích thước user chọn
+        
+        print(f"[Subtitle] SIZE: User chọn {user_size}px → Render {font_size}px (KHÔNG SCALE)")
+        print(f"[Subtitle] TIMING: Original={original_duration:.2f}s, Final={final_duration:.2f}s, Speed={voice_speed}x")
+        print(f"[Subtitle] Base duration/word: {base_duration_per_word:.3f}s → Adjusted: {adjusted_duration_per_word:.3f}s")
+
+        pos = self.data.get('subtitle_position', 'bottom')
+        align = 2 if pos == 'bottom' else 8 if pos == 'top' else 5
+        
+        # Margin cũng không cần scale nữa
+        margin_v = 100 if pos == 'top' else 140 if pos == 'bottom' else 50
+
+        color = self.subtitle_colors.get(self.data.get('subtitle_color', 'white'), '&H00FFFFFF')
+        highlight = '&H0000FFFF'
+
+        ass = f"""[Script Info]
+Title: TikTok Subtitle Perfect Sync v2
+ScriptType: v4.00+
+PlayResX: {self.width}
+PlayResY: {self.height}
+Collisions: Normal
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Impact,{font_size},{color},&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,4,3,{align},50,50,{margin_v},1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+"""
+
+        current_time = 0.0
+        words_per_line = 5
+        i = 0
+
+        while i < len(words):
+            line = words[i:i + words_per_line]
+            word_timings = []
+
+            # Tính duration cho từng từ trong line
+            for word_obj in line:
+                duration = adjusted_duration_per_word
+                
+                # Điều chỉnh duration dựa trên đặc điểm của từ
+                if word_obj['has_pause']:
+                    duration *= 1.5  # Pause nhẹ hơn (1.5x thay vì 1.8x)
+                if word_obj['is_long']:
+                    duration *= 1.2  # Từ dài đọc lâu hơn một chút
+                
+                word_timings.append(duration)
+
+            # Tạo subtitle cho từng từ
+            line_start = current_time
+            for j, word_obj in enumerate(line):
+                word_text = word_obj['text']
+                start = line_start + sum(word_timings[:j])
+                end = start + word_timings[j]
+                
+                # Đảm bảo không vượt quá final_duration
+                if end > final_duration:
+                    end = final_duration
+                if start >= final_duration:
+                    break
+
+                # Tạo text với highlight cho từ hiện tại
+                parts = []
+                for k, w_obj in enumerate(line):
+                    w_text = w_obj['text']
+                    if k == j:
+                        # Từ đang được đọc - màu vàng, bold
+                        parts.append(f"{{\c{highlight}\\b1}}{w_text}{{\c{color}\\b0}}")
+                    elif k < j:
+                        # Từ đã đọc - màu xám
+                        parts.append(f"{{\c&H808080&}}{w_text}")
+                    else:
+                        # Từ chưa đọc - màu gốc
+                        parts.append(w_text)
+                
+                dialogue = " ".join(parts)
+                ass += f"Dialogue: 0,{self.format_ass_time(start)},{self.format_ass_time(end)},Default,,0,0,0,,{dialogue}\n"
+
+            current_time += sum(word_timings)
+            i += words_per_line
+
+        with open(subtitle_path, 'w', encoding='utf-8') as f:
+            f.write(ass)
+
+        print(f"[Subtitle] ✓ HOÀN THÀNH: {total_words} từ | Size {font_size}px | Sync {voice_speed}x speed")
+        print(f"[Subtitle] ✓ Predicted end time: {current_time:.2f}s | Actual video: {final_duration:.2f}s")
+        
+        return subtitle_path
+    
+    def split_into_words(self, text):
+        """Tách text thành các từ"""
+        text = re.sub(r'[^\w\sàáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ.,!?]', '', text, flags=re.UNICODE)
+        words = text.split()
+        return [w.strip() for w in words if w.strip()]
+    
+    def format_ass_time(self, seconds):
+        """Format time cho ASS subtitle"""
+        hours = int(seconds // 3600)
+        minutes = int((seconds % 3600) // 60)
+        secs = int(seconds % 60)
+        centisecs = int((seconds % 1) * 100)
+        return f"{hours}:{minutes:02d}:{secs:02d}.{centisecs:02d}"
     
     def create_background(self):
         """Tạo background image"""
@@ -180,118 +351,6 @@ class VideoPipeline:
         draw.text((x, y), text, fill=(220, 220, 220), font=font)
         img.save(bg_path)
         return bg_path
-    
-    def create_smart_subtitle_file(self, duration):
-        """Tạo subtitle file với phân đoạn thông minh theo câu"""
-        subtitle_path = self.output_dir / "subtitles.ass"
-        
-        content = self.data['content']
-        segments = self.segment_text_intelligently(content)
-        total_chars = sum(len(seg) for seg in segments)
-        
-        # Lấy cấu hình subtitle
-        position = self.data.get('subtitle_position', 'bottom')
-        size = int(self.data.get('subtitle_size', 18))
-        color = self.subtitle_colors.get(self.data.get('subtitle_color', 'white'), '&H00FFFFFF')
-        
-        # Xác định alignment và margin dựa trên position
-        if position == 'bottom':
-            alignment = 2  # Bottom center
-            margin_v = 15
-        elif position == 'top':
-            alignment = 8  # Top center
-            margin_v = 15
-        else:  # middle
-            alignment = 5  # Middle center
-            margin_v = 0
-        
-        # Header ASS file
-        ass_content = f"""[Script Info]
-Title: Video Subtitles v2.0
-ScriptType: v4.00+
-
-[V4+ Styles]
-Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,Arial,{size},{color},&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,1.5,0,{alignment},10,10,{margin_v},1
-
-[Events]
-Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
-"""
-        
-        current_time = 0
-        for segment in segments:
-            segment_duration = (len(segment) / total_chars) * duration
-            segment_duration = max(1.5, segment_duration)
-            
-            start_time = self.format_ass_time(current_time)
-            end_time = self.format_ass_time(current_time + segment_duration)
-            
-            clean_segment = segment.strip()
-            ass_content += f"Dialogue: 0,{start_time},{end_time},Default,,0,0,0,,{clean_segment}\n"
-            
-            current_time += segment_duration
-        
-        with open(subtitle_path, 'w', encoding='utf-8') as f:
-            f.write(ass_content)
-        
-        return subtitle_path
-    
-    def segment_text_intelligently(self, text):
-        """Phân đoạn text thành các câu/cụm từ có nghĩa"""
-        sentences = re.split(r'([.!?]+)', text)
-        
-        segments = []
-        current_segment = ""
-        
-        for i, part in enumerate(sentences):
-            if not part.strip():
-                continue
-            
-            if re.match(r'^[.!?]+$', part):
-                current_segment += part
-                if current_segment.strip():
-                    segments.append(current_segment.strip())
-                current_segment = ""
-            else:
-                if len(part) > 80:
-                    sub_parts = re.split(r'([,;])', part)
-                    for j, sub_part in enumerate(sub_parts):
-                        if not sub_part.strip():
-                            continue
-                        
-                        if re.match(r'^[,;]$', sub_part):
-                            current_segment += sub_part
-                            if len(current_segment.strip()) > 30:
-                                segments.append(current_segment.strip())
-                                current_segment = ""
-                        else:
-                            current_segment += sub_part
-                else:
-                    current_segment += part
-        
-        if current_segment.strip():
-            segments.append(current_segment.strip())
-        
-        # Merge các segment quá ngắn
-        merged_segments = []
-        temp_segment = ""
-        
-        for segment in segments:
-            temp_segment += (" " if temp_segment else "") + segment
-            
-            if len(temp_segment) > 20 or segment == segments[-1]:
-                merged_segments.append(temp_segment.strip())
-                temp_segment = ""
-        
-        return merged_segments if merged_segments else [text]
-    
-    def format_ass_time(self, seconds):
-        """Format time cho ASS subtitle"""
-        hours = int(seconds // 3600)
-        minutes = int((seconds % 3600) // 60)
-        secs = int(seconds % 60)
-        centisecs = int((seconds % 1) * 100)
-        return f"{hours}:{minutes:02d}:{secs:02d}.{centisecs:02d}"
     
     def create_title_image(self):
         """Tạo title image overlay"""
@@ -341,7 +400,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             
             x = (self.width - tw) // 2
             
-            # Stroke (viền đen)
+            # Stroke
             for ox in range(-3, 4):
                 for oy in range(-3, 4):
                     if ox != 0 or oy != 0:
@@ -355,7 +414,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         return title_path
     
     def convert_image_to_video(self, image_path, duration):
-        """Chuyển ảnh thành video với duration cụ thể"""
+        """Chuyển ảnh thành video"""
         output_path = self.output_dir / "bg_video.mp4"
         
         cmd = [
@@ -375,7 +434,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         return output_path
     
     def create_media_slideshow(self, duration):
-        """Tạo slideshow từ media files với transitions - FIXED VERSION"""
+        """Tạo slideshow từ media files"""
         media_files = self.data.get('media_files', [])
         if not media_files:
             return None
@@ -394,17 +453,14 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 continue
         
         if not processed_clips:
-            print(f"[Pipeline] ⚠ Không có clip nào hợp lệ, dùng background mặc định")
+            print(f"[Pipeline] ⚠ Không có clip nào hợp lệ")
             bg_path = self.create_background()
             return self.convert_image_to_video(bg_path, duration)
         
-        print(f"[Pipeline] Đã xử lý thành công {len(processed_clips)}/{len(media_files)} files")
+        print(f"[Pipeline] Đã xử lý {len(processed_clips)}/{len(media_files)} files")
         
-        # Tính duration cho mỗi clip
-        clip_duration = max(2.0, duration / len(processed_clips))
         output_path = self.output_dir / "slideshow.mp4"
         
-        # Nếu chỉ có 1 clip, loop nó
         if len(processed_clips) == 1:
             cmd = [
                 'ffmpeg',
@@ -420,19 +476,12 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             subprocess.run(cmd, check=True, timeout=60)
             return output_path
         
-        # FIX: Tạo concat file với absolute paths
         concat_file = self.output_dir / "concat_list.txt"
         with open(concat_file, 'w') as f:
             for clip in processed_clips:
-                # Đảm bảo sử dụng absolute path
-                abs_clip_path = Path(clip).resolve()
-                f.write(f"file '{abs_clip_path}'\n")
+                f.write(f"file '{Path(clip).resolve()}'\n")
         
-        print(f"[Pipeline] Created concat file: {concat_file}")
-        
-        # FIX: Tạo video từ concat rồi mới loop
-        # Bước 1: Concat tất cả clips thành 1 video
-        temp_concat_output = self.output_dir / "temp_concat.mp4"
+        temp_concat = self.output_dir / "temp_concat.mp4"
         cmd_concat = [
             'ffmpeg',
             '-f', 'concat',
@@ -441,19 +490,15 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             '-c:v', 'libx264',
             '-preset', 'ultrafast',
             '-y',
-            str(temp_concat_output),
+            str(temp_concat),
             '-loglevel', 'error'
         ]
-        
-        print(f"[Pipeline] Step 1: Concatenating clips...")
         subprocess.run(cmd_concat, check=True, timeout=120)
         
-        # Bước 2: Loop video đã concat để đủ duration
-        print(f"[Pipeline] Step 2: Looping to match duration {duration}s...")
         cmd_loop = [
             'ffmpeg',
             '-stream_loop', '-1',
-            '-i', str(temp_concat_output),
+            '-i', str(temp_concat),
             '-t', str(duration),
             '-c:v', 'libx264',
             '-preset', 'ultrafast',
@@ -461,22 +506,18 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             str(output_path),
             '-loglevel', 'error'
         ]
-        
         subprocess.run(cmd_loop, check=True, timeout=120)
         
-        # Xóa temp file
-        if temp_concat_output.exists():
-            temp_concat_output.unlink()
+        if temp_concat.exists():
+            temp_concat.unlink()
         
-        print(f"[Pipeline] ✓ Slideshow created successfully")
         return output_path
     
     def process_media_file(self, media_file, idx):
-        """Xử lý từng media file (ảnh hoặc video)"""
+        """Xử lý media file"""
         output_path = self.output_dir / f"clip_{idx}.mp4"
         
         if not os.path.exists(media_file):
-            print(f"[Pipeline] ⚠ File không tồn tại: {media_file}")
             return None
         
         ext = Path(media_file).suffix.lower()
@@ -508,18 +549,16 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 '-loglevel', 'error'
             ]
         else:
-            print(f"[Pipeline] ⚠ Định dạng không hỗ trợ: {ext}")
             return None
         
         try:
             subprocess.run(cmd, check=True, timeout=30)
             return output_path
-        except Exception as e:
-            print(f"[Pipeline] ⚠ Lỗi xử lý file {media_file}: {e}")
+        except:
             return None
     
     def render_final_video_with_media(self, bg_video_path, title_path, audio_path, subtitle_path, duration):
-        """Render video cuối cùng với media background"""
+        """Render video cuối cùng"""
         output_path = self.output_dir / "final_output.mp4"
         
         cmd = [
@@ -554,7 +593,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             '-loglevel', 'error'
         ])
         
-        print(f"[Pipeline] Running final ffmpeg render...")
+        print(f"[Pipeline] Running final render...")
         subprocess.run(cmd, check=True)
         
         return output_path

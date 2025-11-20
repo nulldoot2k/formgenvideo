@@ -33,11 +33,12 @@ body {
     background:linear-gradient(135deg,#667eea,#764ba2);
     -webkit-background-clip:text;
     -webkit-text-fill-color:transparent;
+    background-clip:text;
+    color:transparent;
     margin-bottom:8px;
 }
 .version-badge {
     display:inline-block;
-    background:linear-gradient(135deg,#00d4aa,#00b894);
     color:#fff;
     padding:4px 12px;
     border-radius:20px;
@@ -519,13 +520,23 @@ input[type="range"]::-moz-range-thumb {
     cursor:pointer;
     border:none;
 }
+.info-badge {
+    display:inline-block;
+    background:#e7f3ff;
+    color:#0066cc;
+    padding:6px 12px;
+    border-radius:8px;
+    font-size:11px;
+    font-weight:600;
+    margin-top:8px;
+}
 </style>
 </head>
 <body>
 <div class="container">
     <div class="header">
-        <h1>🎬 Video Generator Pro <span class="version-badge">v2.0</span></h1>
-        <div class="subtitle">Tạo video tự động với AI Voice, Smart Subtitle & Advanced Effects</div>
+        <h1>🎬 Video Generator Pro <span class="version-badge">v2.0 Beta</span></h1>
+        <div class="subtitle">Tạo video tự động với AI Voice, TikTok-Style Subtitle & Advanced Effects</div>
     </div>
 
     <div class="main-layout">
@@ -539,7 +550,8 @@ input[type="range"]::-moz-range-thumb {
                 📺 Video sẽ hiển thị tại đây sau khi render xong<br>
                 ⚡ Hệ thống xử lý song song với N workers<br>
                 🎨 Hỗ trợ nhiều hiệu ứng và transitions<br>
-                🎤 AI Voice với nhiều kiểu giọng đọc
+                🎤 AI Voice với nhiều kiểu giọng đọc<br>
+                <span class="info-badge">✨ NEW: Beta Word-Level Karaoke</span>
             </div>
             <button class="btn btn-success" id="downloadBtn" style="display:none;">
                 ⬇️ Tải xuống video
@@ -583,7 +595,7 @@ input[type="range"]::-moz-range-thumb {
 
                         <label>Media (tùy chọn - tối đa 30 file)</label>
                         <div class="file-upload-zone" id="uploadBox">
-                            <div class="icon">📁</div>
+                            <div class="icon">📂</div>
                             <strong>Nhấn để chọn file</strong><br>
                             <small>Ảnh: JPG, PNG | Video: MP4, AVI, MOV | Tối đa 30 files</small>
                         </div>
@@ -664,20 +676,20 @@ input[type="range"]::-moz-range-thumb {
 
                         <label>Tốc độ đọc: <span class="range-value" id="speedValue">1.0x</span></label>
                         <div class="range-input">
-                            <input type="range" name="voice_speed" id="speedRange" min="0.5" max="2.0" step="0.1" value="1.0">
+                            <input type="range" id="speedRange" name="voice_speed" min="0.5" max="2.0" value="1.0" step="0.05">
                         </div>
                         <div class="example-text">0.5x (chậm) → 2.0x (nhanh)</div>
                     </div>
 
                     <!-- Column 2: Subtitle Settings -->
                     <div class="section">
-                        <div class="section-header">💬 Cài đặt phụ đề</div>
+                        <div class="section-header">💬 Cài đặt phụ đề <span class="info-badge">✨ TikTok Style</span></div>
 
                         <label class="checkbox-wrapper" id="subtitleCheckbox">
                             <input type="checkbox" name="enable_subtitle" checked>
                             <div>
                                 <strong>Bật phụ đề tự động</strong><br>
-                                <small style="color:#888;">Tạo phụ đề theo câu hoàn chỉnh</small>
+                                <small style="color:#888;">Hiệu ứng từng chữ màu vàng như TikTok</small>
                             </div>
                         </label>
 
@@ -691,17 +703,18 @@ input[type="range"]::-moz-range-thumb {
 
                             <label>Kích thước phụ đề: <span class="range-value" id="subtitleSizeValue">18px</span></label>
                             <div class="range-input">
-                                <input type="range" name="subtitle_size" id="subtitleSizeRange" min="10" max="24" step="1" value="18">
+                                <input type="range" id="subtitleSizeRange" name="subtitle_size" min="12" max="80" value="52" step="1">
                             </div>
-                            <div class="example-text">10px (nhỏ) → 24px (lớn)</div>
+                            <div class="example-text">12px (nhỏ) → 28px (lớn) - Tối ưu cho TikTok</div>
 
                             <label>Màu phụ đề</label>
                             <select name="subtitle_color">
-                                <option value="white" selected>Trắng</option>
-                                <option value="yellow">Vàng</option>
-                                <option value="cyan">Xanh cyan</option>
-                                <option value="green">Xanh lá</option>
+                                <option value="white" selected>Trắng (White)</option>
+                                <option value="yellow">Vàng (Yellow)</option>
+                                <option value="cyan">Xanh cyan (Cyan)</option>
+                                <option value="green">Xanh lá (Green)</option>
                             </select>
+                            <div class="example-text">⚡ Từ đang đọc sẽ tự động chuyển màu vàng</div>
                         </div>
                     </div>
                 </div>
@@ -763,6 +776,7 @@ let currentJob = null;
 let pollInterval = null;
 let lastPercent = 0;
 let selectedFiles = [];
+
 
 // Upload box handler
 uploadBox.onclick = () => mediaInput.click();
