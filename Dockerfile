@@ -1,29 +1,36 @@
+# Simple, fast, reliable Dockerfile
 FROM python:3.10-slim
 
-RUN apt-get update && apt-get install -y \
+# Install system dependencies
+RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
     libsm6 \
     libxext6 \
-    libxrender-dev \
+    libxrender1 \
     libgomp1 \
-    fonts-dejavu-core \
-    fontconfig \
-    && rm -rf /var/lib/apt/lists/*
-
-# KHÔNG CÀI IMAGEMAGICK - DÙNG PIL THAY THẾ
+    libglib2.0-0 \
+    && apt-get clean && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
+# Copy and install Python dependencies
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir --upgrade pip setuptools wheel && \
+    pip install --no-cache-dir -r requirements.txt
 
+# Copy application
 COPY . .
 
-RUN mkdir -p /app/data/uploads /app/data/outputs
+# Create directories
+RUN mkdir -p data/uploads data/outputs
 
-# Set environment variables
-ENV FFMPEG_BINARY=/usr/bin/ffmpeg
-ENV IMAGEMAGICK_BINARY=""
+# Environment variables
+ENV PYTHONUNBUFFERED=1 \
+    FFMPEG_BINARY=/usr/bin/ffmpeg
+
+# Run as non-root
+RUN useradd -m -u 1000 appuser && chown -R appuser:appuser /app
+USER appuser
 
 EXPOSE 5000
 
